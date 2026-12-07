@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ColorSwatch } from "../components/ColorPicker";
 import { useSettings } from "./useSettings";
 import { useViewer } from "../store/viewerStore";
 import { BUILT_IN_THEMES, customThemeVars, type CustomTheme, type ThemeName } from "./themes";
@@ -85,6 +86,7 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ["Fullscreen", "F11"],
       ["Close overlay / exit fullscreen", "Esc"],
       ["New sticky note", "Ctrl+Shift+N"],
+      ["Fill in a form (next / previous blank: Tab / Shift+Tab)", "F"],
     ],
   },
   {
@@ -225,11 +227,11 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                     <span className="text-xs uppercase tabular-nums text-muted">
                       {customTheme[f.key]}
                     </span>
-                    <input
-                      type="color"
+                    <ColorSwatch
                       value={customTheme[f.key]}
-                      onChange={(e) => setCustomThemeVar(f.key, e.target.value)}
-                      className="h-7 w-9 cursor-pointer rounded border border-border bg-transparent"
+                      onChange={(c) => setCustomThemeVar(f.key, c)}
+                      title={f.label}
+                      side="right"
                     />
                   </span>
                 </label>

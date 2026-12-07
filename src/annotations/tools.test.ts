@@ -26,17 +26,17 @@ describe("normalizeToolbar", () => {
   });
 
   it("appends tools the saved order has never heard of", () => {
-    // What a settings file written before the form tool existed looks like.
-    const saved = DEFAULT_TOOL_ORDER.filter((id) => id !== "form" && id !== "signature");
+    // What a settings file written before the pin tool existed looks like.
+    const saved = DEFAULT_TOOL_ORDER.filter((id) => id !== "pin" && id !== "signature");
     const { order } = normalizeToolbar(saved, []);
 
     expect(order).toHaveLength(TOOLS.length);
     expect(order.slice(0, saved.length)).toEqual(saved); // the user's arrangement is untouched
-    expect(order.slice(saved.length).sort()).toEqual(["form", "signature"]); // and the new ones follow
+    expect(order.slice(saved.length).sort()).toEqual(["pin", "signature"]); // and the new ones follow
   });
 
   it("switches new tools on rather than hiding them", () => {
-    const saved = DEFAULT_TOOL_ORDER.filter((id) => id !== "form");
+    const saved = DEFAULT_TOOL_ORDER.filter((id) => id !== "pin");
     expect(normalizeToolbar(saved, ["pen"]).hidden).toEqual(["pen"]);
   });
 
@@ -67,17 +67,17 @@ describe("normalizeToolbar", () => {
   });
 
   it("is idempotent", () => {
-    const once = normalizeToolbar(["form", "pen"], ["pen"]);
+    const once = normalizeToolbar(["pin", "pen"], ["pen"]);
     expect(normalizeToolbar(once.order, once.hidden)).toEqual(once);
   });
 });
 
 describe("barTools / menuTools", () => {
-  const layout = normalizeToolbar(DEFAULT_TOOL_ORDER, ["eraser", "form"]);
+  const layout = normalizeToolbar(DEFAULT_TOOL_ORDER, ["eraser", "pin"]);
 
   it("shows what is switched on, in the saved order", () => {
     expect(ids(barTools(layout, "select"))).toEqual(
-      DEFAULT_TOOL_ORDER.filter((id) => id !== "eraser" && id !== "form"),
+      DEFAULT_TOOL_ORDER.filter((id) => id !== "eraser" && id !== "pin"),
     );
   });
 
@@ -85,16 +85,18 @@ describe("barTools / menuTools", () => {
     // Picking the eraser out of the More menu has to visibly do something to the bar.
     const shown = ids(barTools(layout, "eraser"));
     expect(shown).toContain("eraser");
-    expect(shown).not.toContain("form");
+    expect(shown).not.toContain("pin");
     // In its own place, not appended: it still sits where the saved order puts it.
-    const expected = DEFAULT_TOOL_ORDER.filter((id) => id !== "form").indexOf("eraser");
+    const expected = DEFAULT_TOOL_ORDER.filter((id) => id !== "pin").indexOf("eraser");
     expect(shown.indexOf("eraser")).toBe(expected);
     expect(shown.indexOf("eraser")).toBeLessThan(shown.length - 1);
   });
 
   it("offers the rest in the More menu, minus whatever the bar is already showing", () => {
-    expect(ids(menuTools(layout, "select"))).toEqual(["eraser", "form"]);
-    expect(ids(menuTools(layout, "eraser"))).toEqual(["form"]);
+    expect(ids(menuTools(layout, "select"))).toEqual(
+      DEFAULT_TOOL_ORDER.filter((id) => id === "eraser" || id === "pin"),
+    );
+    expect(ids(menuTools(layout, "eraser"))).toEqual(["pin"]);
   });
 
   it("leaves the menu empty when nothing is switched off", () => {

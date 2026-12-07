@@ -213,11 +213,19 @@ interface ViewerState {
 
   toggleSearch: (open?: boolean) => void;
   runSearch: (query: string) => Promise<void>;
+  /**
+   * A Markdown or HTML view reporting how many matches it found for `query`. Those tabs are
+   * searched where they are displayed, not here, because only the view has the rendered text.
+   */
+  reportTextMatches: (query: string, count: number) => void;
   clearSearch: () => void;
   nextMatch: () => void;
   prevMatch: () => void;
   currentMatch: () => SearchMatch | null;
 }
+
+/** The zoom every PDF opens at, and the one Ctrl+0 returns to. */
+const DEFAULT_ZOOM = 1.45;
 
 const ZOOM_STEPS = [0.25, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 let searchToken = 0;
@@ -360,8 +368,8 @@ async function buildPdfSnapshot(
     baseSize: { width: vp.width, height: vp.height },
     outline,
     currentPage: 1,
-    fitMode: "width",
-    customScale: 1,
+    fitMode: "custom",
+    customScale: DEFAULT_ZOOM,
     scale: 1,
     search: emptySearch(),
     scrollTarget: startPage > 1 ? { page: startPage, nonce: nextNonce(), instant: true } : null,
@@ -966,7 +974,7 @@ export const useViewer = create<ViewerState>((set, get) => ({
     const next = Math.min(Math.max(base * factor, 0.1), 6);
     set({ fitMode: "custom", customScale: next });
   },
-  resetZoom: () => set({ fitMode: "custom", customScale: 1 }),
+  resetZoom: () => set({ fitMode: "custom", customScale: DEFAULT_ZOOM }),
   setResolvedScale: (s) => {
     if (Math.abs(s - get().scale) > 0.0001) set({ scale: s });
   },
@@ -1008,8 +1016,17 @@ export const useViewer = create<ViewerState>((set, get) => ({
     set((st) => ({ search: { ...st.search, open: next } }));
   },
   runSearch: async (query) => {
-    const doc = get().doc;
+    const { doc, textKind } = get();
     const token = ++searchToken;
+    // Markdown and HTML tabs are searched by their view (see useTextFind), which answers through
+    // reportTextMatches. Their matches are numbered in reading order, all on "page" 0.
+    if (textKind) {
+      const q = query.trim();
+      set((st) => ({
+        search: { ...st.search, query, busy: !!q, matches: [], current: -1 },
+      }));
+      return;
+    }
     set((st) => ({ search: { ...st.search, query, busy: true } }));
     if (!doc || !query.trim()) {
       set((st) => ({ search: { ...st.search, busy: false, matches: [], current: -1 } }));
@@ -1029,6 +1046,17 @@ export const useViewer = create<ViewerState>((set, get) => ({
     }));
     if (matches.length) get().goToPage(matches[0].pageIndex + 1);
   },
+  reportTextMatches: (query, count) => {
+    const { search } = get();
+    if (query !== search.query.trim()) return; // an answer to a search that was since replaced
+    // A trusted HTML page counts its own matches, so the number comes from page code: keep it sane.
+    if (!Number.isInteger(count) || count < 0) return;
+    count = Math.min(count, 100_000);
+    if (!search.busy && search.matches.length === count) return;
+    const current = count ? (search.current >= 0 && search.current < count ? search.current : 0) : -1;
+    const matches = Array.from({ length: count }, (_, i) => ({ pageIndex: 0, occurrenceOnPage: i }));
+    set({ search: { ...search, busy: false, matches, current } });
+  },
   clearSearch: () => {
     searchToken++;
     set((st) => ({
@@ -1040,14 +1068,14 @@ export const useViewer = create<ViewerState>((set, get) => ({
     if (!matches.length) return;
     const idx = (current + 1) % matches.length;
     set((st) => ({ search: { ...st.search, current: idx } }));
-    get().goToPage(matches[idx].pageIndex + 1);
+    if (get().doc) get().goToPage(matches[idx].pageIndex + 1);
   },
   prevMatch: () => {
     const { matches, current } = get().search;
     if (!matches.length) return;
     const idx = (current - 1 + matches.length) % matches.length;
     set((st) => ({ search: { ...st.search, current: idx } }));
-    get().goToPage(matches[idx].pageIndex + 1);
+    if (get().doc) get().goToPage(matches[idx].pageIndex + 1);
   },
   currentMatch: () => {
     const { matches, current } = get().search;

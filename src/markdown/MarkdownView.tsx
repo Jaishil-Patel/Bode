@@ -4,6 +4,8 @@ import { useViewer } from "../store/viewerStore";
 import SourceEditor from "../components/SourceEditor";
 import { FlowNotes, useStickNotes } from "../notes/NoteLayer";
 import type { NoteSurface } from "../notes/surface";
+import { findEngine } from "../search/find";
+import { useTextFind, type FindTarget } from "../search/useTextFind";
 
 /**
  * Markdown tab view. Shows the reflowed, themed preview by default and swaps to the source
@@ -33,6 +35,22 @@ export default function MarkdownView() {
   );
   useStickNotes(textSource != null && !editing ? noteSurface : null);
 
+  // Find in the rendered text. The source editor searches its own copy while editing.
+  const articleRef = useRef<HTMLElement>(null);
+  const findTarget = useMemo<FindTarget>(
+    () => ({
+      find: (q, current) => {
+        const root = articleRef.current;
+        if (!root) return 0;
+        // The highlight colours for the app's own document live in index.css.
+        return findEngine.findInDocument(document, q, current, { root, style: false }).count;
+      },
+      clear: () => findEngine.clear(document),
+    }),
+    [],
+  );
+  useTextFind(textSource != null && !editing ? findTarget : null, previewHtml);
+
   if (textSource == null) return null; // not a Markdown tab
 
   if (editing) return <SourceEditor />;
@@ -52,6 +70,7 @@ export default function MarkdownView() {
     <div ref={scrollRef} className="h-full overflow-auto">
       <div ref={columnRef} className="relative mx-auto max-w-3xl">
         <article
+          ref={articleRef}
           onClick={onClick}
           className="markdown-body px-8 py-10"
           dangerouslySetInnerHTML={{ __html: previewHtml ?? "" }}
@@ -61,3 +80,4 @@ export default function MarkdownView() {
     </div>
   );
 }
+

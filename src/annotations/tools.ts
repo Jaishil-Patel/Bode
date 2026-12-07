@@ -17,7 +17,6 @@ import {
   IconCursor,
   IconEdit,
   IconEraser,
-  IconForm,
   IconHighlight,
   IconPen,
   IconNote,
@@ -93,7 +92,6 @@ export const TOOLS: readonly ToolDef[] = [
     key: "s",
     Icon: IconSignature,
   },
-  { id: "form", name: "Form", title: "Fill in a form (F)", key: "f", Icon: IconForm },
   {
     id: "pin",
     name: "Pin",

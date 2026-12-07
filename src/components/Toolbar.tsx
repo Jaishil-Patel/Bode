@@ -4,6 +4,7 @@ import { useViewer } from "../store/viewerStore";
 import { useSettings } from "../settings/useSettings";
 import { useFormValues } from "../forms/useFormValues";
 import FormStatus from "../forms/FormStatus";
+import { useFormMode } from "../forms/useFormMode";
 import { useAnnotations } from "../annotations/useAnnotations";
 import { useFullscreen } from "../store/fullscreenStore";
 import { addNoteToCurrentDoc } from "../notes/NoteLayer";
@@ -11,6 +12,7 @@ import { isAndroid } from "../platform/files";
 import {
   IconSidebar,
   IconSearch,
+  IconForm,
   IconZoomIn,
   IconZoomOut,
   IconFitWidth,
@@ -203,6 +205,8 @@ export default function Toolbar({
     docKey ? (st.byFile[docKey] ? Object.keys(st.byFile[docKey]).length > 0 && st.savedAt[docKey] === undefined : false) : false,
   );
   const search = useViewer((s) => s.search);
+  const formActive = useFormMode((s) => s.active);
+  const toggleForm = useFormMode((s) => s.toggle);
   const textKind = useViewer((s) => s.textKind);
   const isText = useViewer((s) => s.textSource != null);
   const textEditing = useViewer((s) => s.textEditing);
@@ -402,6 +406,11 @@ export default function Toolbar({
       )}
       {doc && <FormStatus />}
       {doc && (
+        <Btn title="Fill in this form (F)" onClick={() => toggleForm()} active={formActive}>
+          <IconForm />
+        </Btn>
+      )}
+      {(doc || textKind) && (
         <Btn title="Find (Ctrl+F)" onClick={() => toggleSearch()} active={search.open}>
           <IconSearch />
         </Btn>

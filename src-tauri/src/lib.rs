@@ -114,11 +114,14 @@ fn mime_for(path: &Path) -> &'static str {
 
 /// Appended to trusted HTML documents. The page has its own origin, so key presses inside it never
 /// reach Bode's window; this forwards just the fullscreen keys, which is what makes F11 work there
-/// the way it does in the sandboxed frame (HtmlView listens for the message). It also reports how
+/// the way it does in the sandboxed frame (HtmlView listens for the message), and Ctrl+F, so it
+/// opens Bode's find bar rather than the webview's own. It also reports how
 /// far the page has scrolled, and scrolls it when asked, so sticky notes drawn over the frame can
 /// move with the page. Appending *after* the document, rather than injecting into <head>, keeps the
 /// doctype — and so standards mode — intact.
 const KEY_FORWARDER: &[u8] = b"<script>(function(){addEventListener('keydown',function(e){\
+if((e.ctrlKey||e.metaKey)&&(e.key==='f'||e.key==='F')){e.preventDefault();\
+try{top.postMessage({__bode:'key',key:'find'},'*')}catch(_){}return;}\
 if(e.key!=='F11'&&e.key!=='Escape')return;\
 try{top.postMessage({__bode:'key',key:e.key},'*')}catch(_){}\
 if(e.key==='F11')e.preventDefault();},true);\
@@ -126,6 +129,12 @@ addEventListener('scroll',function(){\
 try{top.postMessage({__bode:'scroll',x:scrollX,y:scrollY},'*')}catch(_){}},{passive:true});\
 addEventListener('message',function(e){var d=e.data;\
 if(e.source===top&&d&&d.__bode==='scrollBy')scrollBy(+d.x||0,+d.y||0);});})();</script>";
+
+/// The find-in-document engine, appended to a trusted page after the key forwarder. The page is
+/// on its own origin, so Bode cannot reach into it to search: the page searches itself when Bode
+/// asks by message, and replies with only a match count. It is the very file the app uses for its
+/// own tabs, so a trusted page finds exactly what a sandboxed one would.
+const FIND_ENGINE: &[u8] = include_bytes!("../../src/search/findEngine.js");
 
 /// Whether a request is for a document to display, as opposed to a subresource or something the
 /// page fetched itself — only the former should get the key forwarder appended. An engine that
@@ -179,6 +188,9 @@ fn serve_trusted_html<R: tauri::Runtime>(
     let mime = mime_for(&file);
     if mime.starts_with("text/html") && is_document_request(&request) {
         body.extend_from_slice(KEY_FORWARDER);
+        body.extend_from_slice(b"<script>");
+        body.extend_from_slice(FIND_ENGINE);
+        body.extend_from_slice(b"</script>");
     }
 
     tauri::http::Response::builder()
@@ -219,6 +231,143 @@ fn read_file_bytes(path: String) -> Result<Vec<u8>, String> {
 #[tauri::command]
 fn write_file_bytes(path: String, bytes: Vec<u8>) -> Result<(), String> {
     std::fs::write(&path, bytes).map_err(|e| format!("Failed to write {path}: {e}"))
+}
+
+/*
+ * Fonts installed on this computer, for text boxes written in a document's own font.
+ *
+ * A PDF names its fonts by PostScript name ("Calibri-Bold", "ABCDEF+TimesNewRomanPSMT"). The font
+ * the document carries is usually cut down to the letters it already uses, so new writing is
+ * better set in the full font, when this computer has it. Found by PostScript name first (exact),
+ * then by family and style.
+ */
+fn font_key(name: &str) -> String {
+    // The subset tag, then anything that is not a letter or digit: "ABCDEF+Arial,Bold" -> "arialbold".
+    let name = match name.split_once('+') {
+        Some((tag, rest)) if tag.len() == 6 && tag.chars().all(|c| c.is_ascii_uppercase()) => rest,
+        _ => name,
+    };
+    // pdf-lib tags the end instead: "ArialMT-9742".
+    let name = match name.rsplit_once('-') {
+        Some((head, tail)) if tail.len() >= 3 && tail.chars().all(|c| c.is_ascii_digit()) => head,
+        _ => name,
+    };
+    name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+}
+
+fn font_db() -> &'static fontdb::Database {
+    static DB: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+
+/// One font out of a collection (.ttc) as a font file of its own, which is all a PDF can embed.
+fn font_from_collection(data: &[u8], index: u32) -> Option<Vec<u8>> {
+    let be32 = |o: usize| -> Option<u32> { Some(u32::from_be_bytes(data.get(o..o + 4)?.try_into().ok()?)) };
+    let be16 = |o: usize| -> Option<u16> { Some(u16::from_be_bytes(data.get(o..o + 2)?.try_into().ok()?)) };
+    if data.get(0..4)? != b"ttcf" {
+        return Some(data.to_vec()); // already a single font
+    }
+    let start = be32(12 + 4 * index as usize)? as usize;
+    let tables = be16(start + 4)? as usize;
+    let header = 12 + 16 * tables;
+    let mut out = Vec::new();
+    out.extend_from_slice(data.get(start..start + 12)?);
+    out.resize(header, 0);
+    for t in 0..tables {
+        let rec = start + 12 + 16 * t;
+        let (offset, length) = (be32(rec + 8)? as usize, be32(rec + 12)? as usize);
+        let at = out.len();
+        out.extend_from_slice(data.get(offset..offset + length)?);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+        let dir = 12 + 16 * t;
+        out[dir..dir + 8].copy_from_slice(data.get(rec..rec + 8)?); // tag and checksum
+        out[dir + 8..dir + 12].copy_from_slice(&(at as u32).to_be_bytes());
+        out[dir + 12..dir + 16].copy_from_slice(&(length as u32).to_be_bytes());
+    }
+    Some(out)
+}
+
+/// One installed font family and its faces, for the font menu.
+#[derive(serde::Serialize)]
+struct FontFamilyInfo {
+    family: String,
+    faces: Vec<FontFaceInfo>,
+}
+
+#[derive(serde::Serialize)]
+struct FontFaceInfo {
+    postscript: String,
+    bold: bool,
+    italic: bool,
+}
+
+/// Every font family installed on this computer, alphabetically, each with its faces.
+#[tauri::command]
+async fn list_fonts() -> Vec<FontFamilyInfo> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut by_family: std::collections::BTreeMap<String, FontFamilyInfo> = Default::default();
+        for face in font_db().faces() {
+            // The family's own name, in English where it has one: the first listed otherwise.
+            let Some((family, _)) = face
+                .families
+                .iter()
+                .find(|(_, lang)| *lang == fontdb::Language::English_UnitedStates)
+                .or(face.families.first())
+            else {
+                continue;
+            };
+            // Hidden system faces start with a dot or "@" (vertical CJK variants): not for typing.
+            if family.starts_with('.') || family.starts_with('@') || face.post_script_name.is_empty() {
+                continue;
+            }
+            let entry = by_family.entry(family.to_lowercase()).or_insert_with(|| FontFamilyInfo {
+                family: family.clone(),
+                faces: Vec::new(),
+            });
+            let info = FontFaceInfo {
+                postscript: face.post_script_name.clone(),
+                bold: face.weight.0 >= 600,
+                italic: face.style != fontdb::Style::Normal,
+            };
+            if !entry.faces.iter().any(|f| f.postscript == info.postscript) {
+                entry.faces.push(info);
+            }
+        }
+        by_family.into_values().collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The installed font a document's font names, as font-file bytes; empty when there is none.
+#[tauri::command]
+async fn system_font(postscript: String, family: String, bold: bool, italic: bool) -> tauri::ipc::Response {
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        let db = font_db();
+        let want = font_key(&postscript);
+        let fam = font_key(&family);
+        let exact = db.faces().find(|f| !want.is_empty() && font_key(&f.post_script_name) == want);
+        let face = exact.or_else(|| {
+            db.faces()
+                .filter(|f| !fam.is_empty() && f.families.iter().any(|(n, _)| font_key(n) == fam))
+                .min_by_key(|f| {
+                    let weight = (f.weight.0 as i32 - if bold { 700 } else { 400 }).abs();
+                    let slant = (f.style != fontdb::Style::Normal) != italic;
+                    weight + if slant { 1000 } else { 0 }
+                })
+        })?;
+        db.with_face_data(face.id, |data, index| font_from_collection(data, index)).flatten()
+    })
+    .await
+    .ok()
+    .flatten();
+    tauri::ipc::Response::new(found.unwrap_or_default())
 }
 
 /// Decrypt a password-protected PDF and return the bytes of an unencrypted copy. The frontend
@@ -702,6 +851,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_file_bytes,
             write_file_bytes,
+            system_font,
+            list_fonts,
             decrypt_pdf,
             take_launch_files,
             trust_html_file,
@@ -773,4 +924,52 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn font_names_compare_without_subset_tags_or_punctuation() {
+        assert_eq!(font_key("ABCDEF+TimesNewRomanPS-BoldMT"), "timesnewromanpsboldmt");
+        assert_eq!(font_key("Arial,Bold"), "arialbold");
+        assert_eq!(font_key("Times New Roman"), "timesnewroman");
+        // Only a six-capital tag is a subset tag.
+        assert_eq!(font_key("Ab+Cd"), "abcd");
+        assert_eq!(font_key("ArialMT-9742"), "arialmt");
+    }
+
+    /// Needs the fonts every Windows install has; elsewhere there is nothing to find.
+    #[cfg(windows)]
+    #[test]
+    fn finds_installed_fonts_and_splits_collections() {
+        let find = |ps: &str, fam: &str, bold: bool| {
+            let db = font_db();
+            let want = font_key(ps);
+            let fam = font_key(fam);
+            let face = db
+                .faces()
+                .find(|f| font_key(&f.post_script_name) == want)
+                .or_else(|| {
+                    db.faces().find(|f| {
+                        f.families.iter().any(|(n, _)| font_key(n) == fam) && (f.weight.0 >= 600) == bold
+                    })
+                })?;
+            db.with_face_data(face.id, |d, i| font_from_collection(d, i)).flatten()
+        };
+        let arial = find("ABCDEF+Arial-BoldMT", "", true).expect("Arial Bold is installed");
+        let mut one = fontdb::Database::new();
+        one.load_font_data(arial);
+        assert_eq!(one.faces().next().unwrap().post_script_name, "Arial-BoldMT");
+
+        // Cambria ships in a collection with Cambria Math; the split-out font must load alone.
+        if let Some(cambria) = find("Cambria", "Cambria", false) {
+            assert_ne!(&cambria[0..4], b"ttcf");
+            let mut one = fontdb::Database::new();
+            one.load_font_data(cambria);
+            assert_eq!(one.len(), 1);
+            assert_eq!(one.faces().next().unwrap().post_script_name, "Cambria");
+        }
+    }
 }

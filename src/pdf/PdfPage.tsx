@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { pdfjs, type PdfDocument } from "./pdfWorker";
-import type { SearchMatch } from "./search";
+import { pageHits, type ItemHit, type SearchMatch } from "./search";
 import { useViewer } from "../store/viewerStore";
 import { isMarkupTool, useAnnotations } from "../annotations/useAnnotations";
 import { isTouchPrimary } from "../platform/device";
@@ -41,32 +41,22 @@ function escapeHtml(s: string): string {
 }
 
 /**
- * Build span innerHTML, wrapping case-insensitive matches of `query` in highlight spans.
- * Returns the new running occurrence count for the page so callers can flag the current one.
+ * Build span innerHTML, wrapping the slices of `text` that matches cover in highlight spans.
+ * Every slice of the current match is marked current, so a match split across items lights up
+ * as one.
  */
-function highlightedHtml(
-  text: string,
-  query: string,
-  occStart: number,
-  currentOcc: number
-): { html: string; occEnd: number } {
-  if (!query) return { html: escapeHtml(text), occEnd: occStart };
-  const needle = query.toLowerCase();
-  const hay = text.toLowerCase();
+function highlightedHtml(text: string, hits: ItemHit[] | undefined, currentOcc: number): string {
+  if (!hits?.length) return escapeHtml(text);
   let out = "";
   let from = 0;
-  let occ = occStart;
-  let idx = hay.indexOf(needle, from);
-  while (idx !== -1) {
-    out += escapeHtml(text.slice(from, idx));
-    const cls = occ === currentOcc ? "bode-highlight current" : "bode-highlight";
-    out += `<span class="${cls}">${escapeHtml(text.slice(idx, idx + needle.length))}</span>`;
-    occ++;
-    from = idx + needle.length;
-    idx = hay.indexOf(needle, from);
+  for (const h of hits) {
+    out += escapeHtml(text.slice(from, h.start));
+    const cls = h.occ === currentOcc ? "bode-highlight current" : "bode-highlight";
+    out += `<span class="${cls}">${escapeHtml(text.slice(h.start, h.end))}</span>`;
+    from = h.end;
   }
   out += escapeHtml(text.slice(from));
-  return { html: out, occEnd: occ };
+  return out;
 }
 
 // Measure a font's ascent as a fraction of its size, so text-layer spans align with the
@@ -251,7 +241,7 @@ export default function PdfPage({
         currentMatch && currentMatch.pageIndex === pageNumber - 1
           ? currentMatch.occurrenceOnPage
           : -1;
-      let occ = 0;
+      const hits = query ? pageHits(content.items as { str?: string; hasEOL?: boolean }[], query).byItem : null;
       let currentEl: HTMLElement | null = null;
 
       /*
@@ -265,8 +255,23 @@ export default function PdfPage({
        */
       const frag = document.createDocumentFragment();
       const pending: { span: HTMLElement; angle: number; target: number }[] = [];
+      // The real name of the font each run is set in ("ABCDEF+Calibri-Bold"), so editing a run
+      // can write in that same font. Drawing the page has just loaded every font it uses.
+      const pdfFontNames = new Map<string, string>();
+      const pdfFontName = (id: string): string => {
+        let name = pdfFontNames.get(id);
+        if (name === undefined) {
+          try {
+            name = page.commonObjs.has(id) ? ((page.commonObjs.get(id) as { name?: string } | null)?.name ?? "") : "";
+          } catch {
+            name = "";
+          }
+          pdfFontNames.set(id, name);
+        }
+        return name;
+      };
 
-      for (const item of content.items) {
+      for (const [itemIndex, item] of content.items.entries()) {
         if (!("str" in item) || !item.str) continue;
         const tx = pdfjs.Util.transform(viewport.transform, item.transform);
         const fontHeight = Math.hypot(tx[2], tx[3]);
@@ -274,8 +279,7 @@ export default function PdfPage({
         const style = content.styles[item.fontName];
 
         const span = document.createElement("span");
-        const { html, occEnd } = highlightedHtml(item.str, query, occ, currentOccOnPage);
-        span.innerHTML = html;
+        span.innerHTML = highlightedHtml(item.str, hits?.get(itemIndex), currentOccOnPage);
 
         // tx[5] is the glyph baseline; the CSS box top sits an *ascent* above it, not a
         // full font-height — otherwise the selectable line box rides above the glyphs.
@@ -288,6 +292,8 @@ export default function PdfPage({
         span.style.top = `${top}px`;
         span.style.fontSize = `${fontHeight}px`;
         span.style.fontFamily = fontFamily;
+        const realFont = item.fontName ? pdfFontName(item.fontName) : "";
+        if (realFont) span.dataset.pdfFont = realFont;
         span.style.transformOrigin = "0% 0%";
         if (angle !== 0) span.style.transform = `rotate(${angle}rad)`;
         frag.appendChild(span);
@@ -295,10 +301,8 @@ export default function PdfPage({
         // to the measure pass below, because reading a width here would force a reflow per span.
         pending.push({ span, angle, target: item.width * renderScale });
 
-        if (currentOccOnPage >= occ && currentOccOnPage < occEnd) {
-          currentEl = span.querySelector(".current") as HTMLElement | null;
-        }
-        occ = occEnd;
+        // Scroll to where the current match starts, when it runs over more than one item.
+        if (!currentEl) currentEl = span.querySelector(".current") as HTMLElement | null;
       }
 
       textLayer.appendChild(frag);

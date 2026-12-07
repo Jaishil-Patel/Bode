@@ -1,3 +1,4 @@
+import { useFormMode } from "../forms/useFormMode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useViewer } from "../store/viewerStore";
 import { useSettings } from "../settings/useSettings";
@@ -37,6 +38,9 @@ export default function CommandPalette({
       { id: "open", label: "Open document…", hint: "Ctrl+O", run: () => viewer.openWithDialog() },
       { id: "search", label: "Find in document", hint: "Ctrl+F", run: () => viewer.toggleSearch(true) },
       { id: "sidebar", label: "Toggle sidebar", hint: "Ctrl+B", run: settings.toggleSidebar },
+      ...(viewer.doc
+        ? [{ id: "fillform", label: "Fill in form", hint: "F", run: () => useFormMode.getState().setActive(true) }]
+        : []),
       { id: "fitw", label: "Fit width", run: () => viewer.setFitMode("width") },
       { id: "fitp", label: "Fit page", run: () => viewer.setFitMode("page") },
       { id: "zoomin", label: "Zoom in", run: viewer.zoomIn },

@@ -1,6 +1,6 @@
 [package]
 name = "bode"
-version = "0.4.13"
+version = "0.4.14"
 description = "A clean, lightweight, customizable PDF viewer"
 authors = ["you"]
 edition = "2021"
@@ -38,6 +38,7 @@ hyper = { version = "1.11.0", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.20", default-features = false, features = ["server", "tokio"] }
 if-addrs = "0.15.0"
 ring = "0.17.14"
+fontdb = "0.23"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

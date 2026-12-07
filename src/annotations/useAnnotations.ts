@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useDocumentFont, type TextFont } from "./fonts";
 import { load } from "@tauri-apps/plugin-store";
 import { sharedStore } from "../platform/sharedStore";
 import { mergeAnnotationSets, pruneTombstones, type AnnotationSet } from "./merge";
@@ -29,7 +30,6 @@ export type Tool =
   | "pen"
   | "edit"
   | "signature"
-  | "form"
   | "pin"
   /** Drops a sticky note where you click. The note itself lives in `notes/useNotes`, not here. */
   | "note"
@@ -172,6 +172,16 @@ export interface TextAnno extends Base {
   // substitute font (mirrors pdf.js's per-span scaleX). Keeps glyph HEIGHT equal to the
   // original — fixing the "edited text looks bigger" problem. Undefined/1 for free text boxes.
   scaleX?: number;
+  /**
+   * Set on an answer typed into a detected blank in fill mode: the blank's key. While fill mode
+   * is on, the blank's own input shows the answer and this box steps aside; the rest of the time
+   * it is a text box like any other.
+   */
+  formSlot?: string;
+  /** A font picked for this box. Wins over `fontFamily`; absent, the box uses the UI font. */
+  font?: TextFont;
+  /** A fill behind the text, as a colour. Absent for a box with no background. */
+  background?: string;
 }
 export interface SignatureAnno extends Base {
   type: "signature";
@@ -258,6 +268,10 @@ interface AnnotationState {
   /** Which shape the one shape tool draws. */
   shapeKind: ShapeKind;
   fontSize: number;
+  /** The font new text boxes are written in; null to match the document's own. */
+  textFont: TextFont | null;
+  /** The background new text boxes get; null for none. */
+  textBackground: string | null;
   fillShapes: boolean; // whether new rect/ellipse shapes are filled
   fillOpacity: number; // 0..1 opacity for shape fills
   highlightPresets: string[]; // exactly 3
@@ -288,6 +302,10 @@ interface AnnotationState {
   setMarkWeight: (w: number) => void;
   setShapeKind: (k: ShapeKind) => void;
   setFontSize: (s: number) => void;
+  /** Set the font for new boxes, and for the selected box. */
+  setTextFont: (f: TextFont | null) => void;
+  /** Set the background for new boxes, and for the selected box; null for none. */
+  setTextBackground: (c: string | null) => void;
   setFillShapes: (v: boolean) => void;
   setFillOpacity: (v: number) => void;
   setHighlightPreset: (i: number, c: string) => void;
@@ -382,6 +400,8 @@ type Persisted = Pick<
   | "markWeight"
   | "shapeKind"
   | "fontSize"
+  | "textFont"
+  | "textBackground"
   | "fillShapes"
   | "fillOpacity"
   | "highlightPresets"
@@ -501,6 +521,8 @@ export const useAnnotations = create<AnnotationState>((set, get) => {
     markWeight: DEFAULT_MARK_WEIGHT,
     shapeKind: "rect",
     fontSize: 16,
+    textFont: null,
+    textBackground: null,
     fillShapes: false,
     fillOpacity: 0.35,
     highlightPresets: [...DEFAULT_PRESETS],
@@ -564,6 +586,30 @@ export const useAnnotations = create<AnnotationState>((set, get) => {
           const a = list.find((x) => x.id === selectedId);
           if (a && (a.type === "underline" || a.type === "strikeout" || a.type === "squiggly"))
             get().update(file, selectedId, { weight: w } as Partial<Annotation>);
+        }
+      }
+      save();
+    },
+    setTextFont: (f) => {
+      set({ textFont: f });
+      const { selectedId, byFile } = get();
+      if (selectedId) {
+        for (const [file, list] of Object.entries(byFile)) {
+          const a = list.find((x) => x.id === selectedId);
+          // "Match document" on a box that exists means: the document's font, now.
+          if (a && a.type === "text")
+            get().update(file, selectedId, { font: f ?? useDocumentFont.getState().font ?? undefined } as Partial<Annotation>);
+        }
+      }
+      save();
+    },
+    setTextBackground: (c) => {
+      set({ textBackground: c });
+      const { selectedId, byFile } = get();
+      if (selectedId) {
+        for (const [file, list] of Object.entries(byFile)) {
+          const a = list.find((x) => x.id === selectedId);
+          if (a && a.type === "text") get().update(file, selectedId, { background: c ?? undefined } as Partial<Annotation>);
         }
       }
       save();
@@ -934,6 +980,8 @@ const shared = sharedStore({
       (SHAPE_KINDS as readonly string[]).includes(v) ? v : "rect",
     ),
     fontSize: annotationField("fontSize", (v) => v ?? 16),
+    textFont: annotationField("textFont", (v) => v ?? null),
+    textBackground: annotationField("textBackground", (v) => v ?? null),
     fillShapes: annotationField("fillShapes", (v) => v ?? false),
     fillOpacity: annotationField("fillOpacity", (v) => v ?? 0.35),
     highlightPresets: annotationField("highlightPresets", upgradePresets),

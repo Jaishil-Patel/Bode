@@ -13,6 +13,9 @@ import {
   type Tool,
 } from "../annotations/useAnnotations";
 import { barTools, menuTools, normalizeToolbar, type ToolDef } from "../annotations/tools";
+import { restyle, systemFaces, useDocumentFont, useSystemFonts, type TextFont } from "../annotations/fonts";
+import { ColorPanel, ColorSwatch } from "./ColorPicker";
+import FontPicker from "./FontPicker";
 import {
   IconArrow,
   IconCircle,
@@ -56,106 +59,10 @@ const HIGHLIGHT_PALETTE = [
   "#a7f3d0", "#d9f99d", "#cfe8d4", "#dcdfe4",
 ];
 
-/**
- * Recolouring one highlighter preset.
- *
- * Opened by tapping the preset you are already on — the swatch itself is the affordance, so the
- * bar carries no extra control and no corner nub. Anchored to that swatch rather than parked in
- * the shared options pill, because this belongs to the one colour you tapped, not to the tool.
+/*
+ * Recolouring one highlighter preset: opened by tapping the preset you are already on, so the
+ * swatch itself is the affordance. The panel is the shared one (see ColorPicker), dropper and all.
  */
-function ColorPopover({
-  anchorEl,
-  side,
-  value,
-  onChange,
-  onClose,
-}: {
-  anchorEl: HTMLElement | null;
-  side: Side;
-  value: string;
-  onChange: (c: string) => void;
-  onClose: () => void;
-}) {
-  const pop = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<React.CSSProperties>({});
-
-  useLayoutEffect(() => {
-    if (!anchorEl) return;
-    const r = anchorEl.getBoundingClientRect();
-    const GAP = 10;
-    // Opens away from whichever edge the bar is docked to, so it never covers the bar it came from.
-    const style: React.CSSProperties =
-      side === "bottom"
-        ? { left: r.left + r.width / 2, bottom: window.innerHeight - r.top + GAP, transform: "translateX(-50%)" }
-        : side === "top"
-          ? { left: r.left + r.width / 2, top: r.bottom + GAP, transform: "translateX(-50%)" }
-          : side === "left"
-            ? { left: r.right + GAP, top: r.top + r.height / 2, transform: "translateY(-50%)" }
-            : { right: window.innerWidth - r.left + GAP, top: r.top + r.height / 2, transform: "translateY(-50%)" };
-    setPos(style);
-  }, [anchorEl, side]);
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent | TouchEvent) => {
-      const t = e.target as Node;
-      if (!anchorEl?.contains(t) && !pop.current?.contains(t)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("touchstart", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("touchstart", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [anchorEl, onClose]);
-
-  return createPortal(
-    <div
-      ref={pop}
-      style={pos}
-      className="glass animate-fade-in fixed z-50 rounded-xl border border-border bg-surface p-2 shadow-2xl"
-    >
-      <div className="grid grid-cols-4 gap-1.5">
-        {HIGHLIGHT_PALETTE.map((c) => {
-          const on = c.toLowerCase() === value.toLowerCase();
-          return (
-            <button
-              key={c}
-              title={c}
-              onClick={() => onChange(c)}
-              style={{ background: c }}
-              className={`h-7 w-7 rounded-full border-2 shadow-inner ${
-                on ? "border-accent" : "border-black/10"
-              }`}
-            />
-          );
-        })}
-      </div>
-      <label className="mt-2 flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1.5 text-xs text-text hover-tint">
-        <span
-          className="h-5 w-5 shrink-0 rounded-full border border-black/10 shadow-inner"
-          style={{
-            // A colour wheel, so "anything else" reads as a choice rather than as a 13th swatch.
-            background:
-              "conic-gradient(#f87171, #fbbf24, #a3e635, #34d399, #22d3ee, #818cf8, #e879f9, #f87171)",
-          }}
-        />
-        Custom…
-        <input
-          type="color"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="sr-only"
-        />
-      </label>
-    </div>,
-    document.body,
-  );
-}
 
 /**
  * One tool.
@@ -648,6 +555,8 @@ function ToolsBar({ open }: { open: boolean }) {
     markWeight,
     shapeKind,
     fontSize,
+    textFont,
+    textBackground,
     fillShapes,
     fillOpacity,
     highlightPresets,
@@ -661,6 +570,8 @@ function ToolsBar({ open }: { open: boolean }) {
     setMarkWeight,
     setShapeKind,
     setFontSize,
+    setTextFont,
+    setTextBackground,
     setFillShapes,
     setFillOpacity,
     setHighlightPreset,
@@ -729,6 +640,13 @@ function ToolsBar({ open }: { open: boolean }) {
         ? "shape"
         : (selectedAnno.type as Tool);
   const selectedText = selectedAnno?.type === "text" ? selectedAnno : undefined;
+  const docFont = useDocumentFont((s) => s.font);
+  const docFonts = useDocumentFont((s) => s.fonts);
+  const systemFamilies = useSystemFonts((s) => s.families);
+  // Every face Bode knows of, to find a font's bold or italic among.
+  const knownFonts = [...docFonts, ...systemFaces(systemFamilies)];
+  // The colour the background comes back in when turned on again.
+  const [lastBg, setLastBg] = useState(textBackground ?? "#ffffff");
   const penContext = tool === "pen" || selectedAnno?.type === "pen";
   const shapeContext = tool === "shape" || selectedIsShape;
   // A line and an arrow have no inside, so the fill toggle and its opacity are hidden for them
@@ -760,7 +678,6 @@ function ToolsBar({ open }: { open: boolean }) {
     if (id === "highlight") pickHighlight(activePreset);
     else if (id === "signature" && tool === "signature")
       setSignaturePadOpen(true); // clicking the tool it is already on means "draw a new one"
-    else if (id === "form") setTool(tool === "form" ? "select" : "form");
     else setTool(id);
   };
 
@@ -807,21 +724,9 @@ function ToolsBar({ open }: { open: boolean }) {
     );
   };
 
-  // A colour swatch whose whole 28px face is the picker: the native input is stretched over it at
-  // zero opacity, so there is never a smaller, separate target to aim at.
+  // A colour swatch: pressing it opens the colour panel, with its dropper (see ColorPicker).
   const swatch = (value: string, onChange: (c: string) => void, title: string) => (
-    <label
-      title={title}
-      className="relative h-7 w-7 shrink-0 cursor-pointer overflow-hidden rounded-full border-2 border-white/30 shadow-inner"
-      style={{ background: value }}
-    >
-      <input
-        type="color"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-      />
-    </label>
+    <ColorSwatch value={value} onChange={onChange} title={title} side={side} />
   );
 
   // Colour swatch, reused by the pen/shape and text option groups.
@@ -867,11 +772,69 @@ function ToolsBar({ open }: { open: boolean }) {
     </>
   );
 
-  // Colour swatch + typeable font-size field for text boxes (active text tool or selected box).
+  /*
+   * Font, weight and slant, and a background, for text boxes.
+   *
+   * "Match document" is the default: new writing in the font the PDF's own text is set in, named
+   * so it is clear what that turned out to be. With a box selected, the controls show and change
+   * that box.
+   */
+  const shownFont: TextFont | null = selectedText ? (selectedText.font ?? null) : textFont;
+  const shownBg = selectedText ? (selectedText.background ?? null) : textBackground;
+  // What bold and italic apply to when nothing has been picked yet: the font in use.
+  const baseFont: TextFont = shownFont ?? docFont ?? { family: "sans" };
+  const toggleCls = (on: boolean) =>
+    `flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm transition-colors ${
+      on ? "text-accent" : "text-muted hover:bg-white/10"
+    }`;
   const fontControls = (
     <>
       {colorSwatch}
       <FontSizeField value={effectiveFontSize} onChange={setFontSize} min={4} max={200} vertical={vertical} />
+      <FontPicker
+        value={shownFont}
+        docFont={docFont}
+        docFonts={docFonts}
+        onChange={setTextFont}
+        side={side}
+        vertical={vertical}
+      />
+      <button
+        title="Bold"
+        aria-pressed={!!baseFont.bold}
+        onClick={() => setTextFont(restyle(baseFont, { bold: !baseFont.bold }, knownFonts))}
+        style={baseFont.bold ? { background: ACTIVE_BG } : undefined}
+        className={`${toggleCls(!!baseFont.bold)} font-bold`}
+      >
+        B
+      </button>
+      <button
+        title="Italic"
+        aria-pressed={!!baseFont.italic}
+        onClick={() => setTextFont(restyle(baseFont, { italic: !baseFont.italic }, knownFonts))}
+        style={baseFont.italic ? { background: ACTIVE_BG } : undefined}
+        className={`${toggleCls(!!baseFont.italic)} font-serif italic`}
+      >
+        I
+      </button>
+      <button
+        title={shownBg ? "Background: on" : "Background: off"}
+        aria-pressed={!!shownBg}
+        onClick={() => setTextBackground(shownBg ? null : lastBg)}
+        style={shownBg ? { background: ACTIVE_BG } : undefined}
+        className={toggleCls(!!shownBg)}
+      >
+        <IconFill />
+      </button>
+      {shownBg &&
+        swatch(
+          shownBg,
+          (c) => {
+            setLastBg(c);
+            setTextBackground(c);
+          },
+          "Background colour",
+        )}
     </>
   );
 
@@ -1091,8 +1054,9 @@ function ToolsBar({ open }: { open: boolean }) {
         <MoreTools tools={hiddenTools} side={side} activeTool={tool} onPick={activate} />
 
         {editing && (
-          <ColorPopover
+          <ColorPanel
             anchorEl={editing.el}
+            palette={HIGHLIGHT_PALETTE}
             side={side}
             value={highlightPresets[editing.i]}
             onChange={(c) => setHighlightPreset(editing.i, c)}

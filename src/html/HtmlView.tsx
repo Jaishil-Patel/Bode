@@ -4,8 +4,11 @@ import { useViewer } from "../store/viewerStore";
 import { handleFullscreenKey } from "../store/fullscreenStore";
 import SourceEditor from "../components/SourceEditor";
 import { frameContextMenu } from "../components/DocumentMenu";
+import { openFindBar } from "../components/SearchBar";
 import { FlowNotes, useStickNotes } from "../notes/NoteLayer";
 import type { NoteSurface } from "../notes/surface";
+import { findEngine } from "../search/find";
+import { useTextFind, type FindTarget } from "../search/useTextFind";
 
 /**
  * HTML tab view. Unlike Markdown — which we re-render into Bode's own theme — an HTML file is
@@ -60,6 +63,39 @@ export default function HtmlView() {
   useStickNotes(textSource != null && !editing ? noteSurface : null);
 
   /*
+   * Find in the page. A sandboxed page is on Bode's origin, so it is searched from here, straight
+   * through its document. A trusted page is on its own origin and searches itself: the backend
+   * serves it with the same find engine (see TRUSTED_PAGE_SCRIPT in lib.rs), which replies with
+   * the match count by message. Each load of the frame searches again, so `loads` counts them.
+   */
+  const [loads, setLoads] = useState(0);
+  const sentQuery = useRef("");
+  const findTarget = useMemo<FindTarget>(
+    () => ({
+      find: (q, current) => {
+        const frame = frameRef.current;
+        if (!frame) return 0;
+        if (!trustedUrl) {
+          const doc = frame.contentDocument;
+          return doc ? findEngine.findInDocument(doc, q, current).count : 0;
+        }
+        sentQuery.current = q;
+        frame.contentWindow?.postMessage({ __bode: "find", query: q, current }, "*");
+        return null;
+      },
+      clear: () => {
+        const frame = frameRef.current;
+        if (!frame) return;
+        if (!trustedUrl) {
+          if (frame.contentDocument) findEngine.clear(frame.contentDocument);
+        } else frame.contentWindow?.postMessage({ __bode: "find", query: "", current: -1 }, "*");
+      },
+    }),
+    [trustedUrl],
+  );
+  useTextFind(textSource != null && !editing ? findTarget : null, `${loads}:${reloadNonce}`);
+
+  /*
    * The wheel over a note scrolls the page under it, as it would on a PDF or Markdown document,
    * unless it is over writing that has scrolling of its own to do.
    */
@@ -81,6 +117,7 @@ export default function HtmlView() {
   // MarkdownView and hand external URLs to the OS browser. Reaching contentDocument at all is the
   // only reason for `allow-same-origin` in sandboxed mode — see the warning below.
   const installFrameHandlers = useCallback((e: React.SyntheticEvent<HTMLIFrameElement>) => {
+    setLoads((n) => n + 1); // the page is (re)loaded: search it again
     try {
       const frame = e.currentTarget;
       const doc = frame.contentDocument;
@@ -109,6 +146,9 @@ export default function HtmlView() {
         if (ev.key === "Tab" && ev.ctrlKey) {
           ev.preventDefault();
           forward(ev);
+        } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
+          ev.preventDefault(); // Bode's find bar, not the webview's own
+          openFindBar();
         } else if (handleFullscreenKey(ev.key)) ev.preventDefault();
       });
       doc.addEventListener("keyup", (ev) => {
@@ -139,8 +179,18 @@ export default function HtmlView() {
         x?: number;
         y?: number;
       } | null;
-      if (data && data.__bode === "key" && typeof data.key === "string")
-        handleFullscreenKey(data.key);
+      if (data && data.__bode === "key" && typeof data.key === "string") {
+        if (data.key === "find") openFindBar();
+        else handleFullscreenKey(data.key);
+      }
+      const count = (data as { count?: unknown } | null)?.count;
+      if (
+        data &&
+        data.__bode === "findResult" &&
+        e.source === frameRef.current?.contentWindow &&
+        typeof count === "number"
+      )
+        useViewer.getState().reportTextMatches(sentQuery.current, count);
       if (
         data &&
         data.__bode === "scroll" &&
@@ -177,6 +227,7 @@ export default function HtmlView() {
           // Bode's — that's what gives it localStorage without any access to the app. Top-level
           // navigation stays blocked, so the page can't replace the Bode window.
           sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"
+          onLoad={() => setLoads((n) => n + 1)}
           className={frameClass}
         />
         {notes}

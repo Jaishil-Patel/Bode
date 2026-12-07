@@ -1,3 +1,5 @@
+import { useFormMode } from "../forms/useFormMode";
+import { cssFont, fontForNewText, fontFromPdf, loadExactFont, useExactFonts, type TextFont } from "./fonts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -58,11 +60,22 @@ const MAX_FONT = 200;
 
 // Reused canvas for measuring text width (so the edit box can be sized to match the original).
 let measureCtx: CanvasRenderingContext2D | null = null;
-function measureTextWidth(text: string, fontPx: number, fontFamily: string): number {
+function measureTextWidth(text: string, fontPx: number, fontFamily: string, weight = 400, style = "normal"): number {
   if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
   if (!measureCtx) return 0;
-  measureCtx.font = `${fontPx}px ${fontFamily}`;
+  measureCtx.font = `${style} ${weight} ${fontPx}px ${fontFamily}`;
   return measureCtx.measureText(text).width;
+}
+
+/**
+ * How much edited text is stretched across to fill the original's width, in the font it is drawn
+ * in right now: the same sum the saved file does, so screen and file agree. With the exact font
+ * that is about 1, as it should be; with a stand-in it makes up the difference in letter widths.
+ */
+function fitStretch(font: TextFont, text: string, fitText: string, fitWidth: number, size: number): number | null {
+  const css = cssFont(font, text);
+  const natural = measureTextWidth(fitText, size, css.fontFamily, css.fontWeight, css.fontStyle);
+  return natural > 0 ? fitWidth / natural : null;
 }
 
 // Distance from point (px,py) to segment (x1,y1)-(x2,y2), all in PDF points.
@@ -200,18 +213,15 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
   const { add, update, remove, setSelected, setEditingId, setTool, activeColor } =
     useAnnotations.getState();
 
-  /*
-   * Tools under which existing annotations can be picked up rather than drawn over.
-   *
-   * The form tool belongs here as much as select does: a blank filled in on a flat form becomes an
-   * ordinary text box, and it would be strange to have to leave form mode to move, resize or
-   * delete the thing form mode just made.
-   */
-  const selectMode = tool === "select" || tool === "form";
+  /** Tools under which existing annotations can be picked up rather than drawn over. */
+  const selectMode = tool === "select";
 
+  // In fill mode, the answers in a form's blanks are shown by the blanks' own inputs.
+  const standIns = useFormMode((s) => (s.active ? s.standIns[pageIndex] : undefined));
   const pageAnnos = useMemo(
-    () => all.filter((a) => a.pageIndex === pageIndex),
-    [all, pageIndex]
+    () =>
+      all.filter((a) => a.pageIndex === pageIndex && !(standIns && standIns.includes(a.id))),
+    [all, pageIndex, standIns]
   );
 
   const ref = useRef<HTMLDivElement>(null);
@@ -299,7 +309,22 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
     if (tool === "pen") {
       setDraft({ id, pageIndex, type: "pen", color, strokeWidth, points: [p] });
     } else if (tool === "text") {
-      setDraft({ id, pageIndex, type: "text", color, x: p.x, y: p.y, w: 0, h: 0, fontSize, text: "" });
+      const { textFont, textBackground } = useAnnotations.getState();
+      const font = fontForNewText(textFont);
+      setDraft({
+        id,
+        pageIndex,
+        type: "text",
+        color,
+        x: p.x,
+        y: p.y,
+        w: 0,
+        h: 0,
+        fontSize,
+        text: "",
+        ...(font ? { font } : {}),
+        ...(textBackground ? { background: textBackground } : {}),
+      });
     } else if (tool === "signature") {
       // Drag out the space to sign in, exactly the way a text box is drawn; the signature is
       // then fitted to whatever box the drag ends up describing.
@@ -471,6 +496,10 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
       const text = span.textContent;
       // Reuse the original glyph font so the replacement looks the same, not the UI sans-serif.
       const fontFamily = span.style.fontFamily || undefined;
+      // And better: the very font the PDF sets this text in, by name. On screen and in the saved
+      // file it is drawn in that font (from this computer, or out of the PDF itself), falling
+      // back to the nearest built-in only for a letter the PDF's copy of the font leaves out.
+      const font = fontFromPdf(span.dataset.pdfFont, fontFamily);
       // The span's CSS font-size is in scaled px; convert back to PDF points. This IS the glyph
       // height — using it directly keeps the replacement the same size as the original.
       const cssFs = parseFloat(span.style.fontSize) || h * scale * 0.8;
@@ -508,6 +537,7 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
         fontSize,
         text,
         fontFamily,
+        font,
         fitText: text,
         fitWidth: w,
         scaleX,
@@ -1185,7 +1215,18 @@ function TextBox({
   onDelete,
 }: TextBoxProps) {
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const sx = a.scaleX ?? 1;
+  // A document font is drawn once it has loaded: redraw then.
+  const fontReady = useExactFonts((s) => (a.font?.name ? s.ready[a.font.name] : undefined));
+  const sx = useMemo(
+    () =>
+      (a.font && a.fitText && a.fitWidth ? fitStretch(a.font, a.text, a.fitText, a.fitWidth, a.fontSize) : null) ??
+      a.scaleX ??
+      1,
+    [a.font, a.text, a.fitText, a.fitWidth, a.fontSize, a.scaleX, fontReady],
+  );
+  useEffect(() => {
+    if (a.font?.name) void loadExactFont(a.font);
+  }, [a.font]);
   const lineH = a.fontSize * scale * 1.25;
 
   // Grow the textarea to fit wrapped content while honoring the dragged/resized minimum height.
@@ -1221,6 +1262,7 @@ function TextBox({
         touchAction: "none", // hold-and-drag on touch; don't let the WebView pan instead
         outline: selected ? "1px dashed var(--accent-ink)" : "none",
         cursor: interactive && !editing ? "move" : "default",
+        background: a.background,
       }}
     >
       <textarea
@@ -1245,7 +1287,7 @@ function TextBox({
           color: a.color,
           fontSize: a.fontSize * scale,
           lineHeight: 1.25,
-          fontFamily: a.fontFamily ?? "var(--font-ui)",
+          ...(a.font ? cssFont(a.font, a.text) : { fontFamily: a.fontFamily ?? "var(--font-ui)" }),
           overflow: "hidden",
           padding: 0,
           // When not editing, clicks should fall through to the wrapper so dragging moves the box.

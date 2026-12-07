@@ -158,6 +158,28 @@ body {
   background: #ffb877;
 }
 
+/* Find-bar matches in Markdown and HTML tabs (see search/findEngine.js) — the same pair of
+   colours as the PDF's. The text is set dark so it stays readable on the pastel in a dark theme. */
+::highlight(bode-find) {
+  background-color: #ffe9a8;
+  color: #1f2937;
+}
+::highlight(bode-find-current) {
+  background-color: #ffb877;
+  color: #1f2937;
+}
+/* In the source editor the matches are painted on a mirror behind the textarea, whose own text
+   stays on top in the theme's colour — so the mirror's copy stays invisible, and the fill is
+   translucent enough for light text in a dark theme to read through it. */
+.source-mirror::highlight(bode-find) {
+  background-color: rgb(250 204 21 / 0.35);
+  color: transparent;
+}
+.source-mirror::highlight(bode-find-current) {
+  background-color: rgb(249 115 22 / 0.55);
+  color: transparent;
+}
+
 /* ---- The start screen's primary action ----
    A tinted accent glow rather than a flat drop shadow, so the button reads as lit rather than as
    a layer sitting on the page, and it tracks the theme because the tint is mixed from --accent.

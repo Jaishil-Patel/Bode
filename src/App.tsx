@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { watchDocumentFont } from "./annotations/fonts";
+import { readPdfBytes } from "./platform/files";
 import { publishContentTop } from "./platform/contentTop";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -11,13 +13,15 @@ import { useFormValues } from "./forms/useFormValues";
 import Toolbar from "./components/Toolbar";
 import TabBar from "./components/TabBar";
 import AnnotationTools from "./components/AnnotationBar";
+import FormBar from "./forms/FormBar";
+import { useFormMode } from "./forms/useFormMode";
 import PortalLayer from "./portals/PortalLayer";
 import WindowNotes, { addNoteToCurrentDoc } from "./notes/NoteLayer";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { useDocumentMenu } from "./components/DocumentMenu";
 import { useNotes } from "./notes/useNotes";
 import Sidebar from "./components/Sidebar";
-import SearchBar from "./components/SearchBar";
+import SearchBar, { openFindBar } from "./components/SearchBar";
 import CommandPalette from "./components/CommandPalette";
 import TabSwitcher from "./components/TabSwitcher";
 import SignaturePad from "./components/SignaturePad";
@@ -212,6 +216,10 @@ export default function App() {
   const { doc, textKind, loading, error, fileName, openWithDialog, openPath, zoomIn, zoomOut, resetZoom, toggleSearch, nextPage, prevPage } =
     useViewer();
   const { hydrate, layout, toggleSidebar } = useSettings();
+  // Learn the open document's font, for text boxes and answers that should match it.
+  const docPath = useViewer((s) => s.filePath);
+  useEffect(() => watchDocumentFont(doc, docPath ? () => readPdfBytes(docPath) : undefined), [doc, docPath]);
+
   // Bode's own right-click menu over the document, instead of the browser's.
   useDocumentMenu();
   const fullscreen = useFullscreen((s) => s.fullscreen);
@@ -327,7 +335,7 @@ export default function App() {
         openWithDialog();
       } else if (mod && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        toggleSearch(true);
+        openFindBar();
       } else if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleSidebar();
@@ -398,6 +406,12 @@ export default function App() {
         // Single-key tool shortcuts, read from the registry so they cannot drift from the bar.
         // They work for every tool, including ones taken off the bar in Settings — a tool being
         // out of sight is a statement about the bar, not about the keyboard.
+        // F: fill in the form. Its own mode, not one of the annotation tools.
+        if (e.key.toLowerCase() === "f" && useViewer.getState().doc) {
+          e.preventDefault();
+          useFormMode.getState().toggle();
+          return;
+        }
         const t = toolForKey(e.key);
         if (t) {
           e.preventDefault();
@@ -453,6 +467,7 @@ export default function App() {
   useLayoutEffect(() => (contentRef.current ? publishContentTop(contentRef.current) : undefined), []);
 
   const organizing = useViewer((s) => s.organizeOpen) && !!doc;
+  const formActive = useFormMode((s) => s.active);
   const showSidebar = doc && layout.sidebarOpen && !fullscreen && !organizing;
 
   return (
@@ -502,7 +517,9 @@ export default function App() {
       )}
       {/* The annotation tools stay: they already float over the page and collapse to a single pill,
           so they're not the kind of chrome fullscreen is meant to clear away. */}
-      {doc && !organizing && <AnnotationTools />}
+      {/* Filling a form is its own mode: the annotation tools step aside for its bar. */}
+      {doc && !organizing && !formActive && <AnnotationTools />}
+      {doc && !organizing && <FormBar />}
       {/* Pinned regions. Outside the viewer on purpose: a portal is anchored to the window, so
           scrolling the document — or scrolling its own page out of the render window — must
           neither move it nor take it away. */}

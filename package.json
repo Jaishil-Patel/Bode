@@ -1,6 +1,6 @@
 {
   "name": "bode",
-  "version": "0.4.13",
+  "version": "0.4.14",
   "description": "A clean, lightweight, customizable PDF viewer",
   "license": "Apache-2.0",
   "type": "module",
@@ -16,6 +16,7 @@
     "release:desktop": "node scripts/release.mjs desktop"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "@tauri-apps/api": "^2.1.1",
     "@tauri-apps/plugin-dialog": "^2.2.0",
     "@tauri-apps/plugin-fs": "^2.2.0",

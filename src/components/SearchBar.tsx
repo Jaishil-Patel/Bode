@@ -3,6 +3,16 @@ import { useViewer } from "../store/viewerStore";
 import { IconChevronUp, IconChevronDown, IconClose } from "./icons";
 
 const FIND_EVENT = "bode:find";
+const FOCUS_EVENT = "bode:focus-find";
+
+/**
+ * Open the find bar and put the cursor in it, with what is there selected to type over (Ctrl+F).
+ * Works when the bar is already open too: after a click on the page moved focus away, Ctrl+F
+ * has to bring it back, and opening alone would not, since the bar is open already.
+ */
+export function openFindBar() {
+  window.dispatchEvent(new Event(FOCUS_EVENT));
+}
 
 /** Open the find bar already searching for `text` — "Find in document" in the right-click menu. */
 export function findInDocument(text: string) {
@@ -25,8 +35,20 @@ export default function SearchBar() {
       setValue((e as CustomEvent<string>).detail);
       toggleSearch(true);
     };
+    const onFocus = () => {
+      toggleSearch(true);
+      // The input may only just be mounting; let it render before focusing it.
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
+    };
     window.addEventListener(FIND_EVENT, onFind);
-    return () => window.removeEventListener(FIND_EVENT, onFind);
+    window.addEventListener(FOCUS_EVENT, onFocus);
+    return () => {
+      window.removeEventListener(FIND_EVENT, onFind);
+      window.removeEventListener(FOCUS_EVENT, onFocus);
+    };
   }, [toggleSearch]);
 
   useEffect(() => {

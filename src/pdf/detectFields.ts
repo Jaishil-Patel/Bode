@@ -1,6 +1,7 @@
 import { pdfjs, type PdfDocument } from "./pdfWorker";
 import type { FieldRect } from "./formFields";
 import { rotatedViewport } from "./pageOps";
+import { detectFromRaster, type RasterSlot } from "../forms/rasterDetect";
 
 /*
  * Guessing where a flat form wants to be filled in.
@@ -10,10 +11,13 @@ import { rotatedViewport } from "./pageOps";
  * colon and a gap after it, a ruled line to write on, an empty box to tick. This reads those back
  * out and proposes somewhere to type.
  *
- * It is a guess, and it is presented as one: candidates show as dashed outlines the reader clicks
- * to activate, never as inputs that appear on their own. The bar for accepting a candidate is
- * therefore "obviously right", and the rules below lean hard towards rejecting rather than
+ * Blanks are only shown in fill mode (forms/useFormMode), which the reader turns on, so the bar
+ * for accepting a candidate is "obviously right": the rules lean towards rejecting rather than
  * cluttering the page with boxes in the wrong places.
+ *
+ * Most of the finding is done from the page's image (forms/rasterDetect), which sees a form the
+ * way a person does and so works on outlined lettering and scans too. The text rules here add
+ * what an image cannot show: dot leaders and "Label:" gaps with no line drawn under them.
  *
  * The detection itself is pure — it takes plain boxes, not pdf.js objects — so the heuristics can
  * be tested against fixtures without a PDF anywhere in sight. `readDetectedSlots` is the thin
@@ -47,7 +51,13 @@ export interface DetectedSlot {
   kind: "text" | "checkbox";
   label: string;
   /** Which rule proposed it — useful when tuning, and shown in the slot's tooltip. */
-  source: "leader" | "gap" | "rule" | "box";
+  source: "leader" | "gap" | "rule" | "box" | RasterSlot["source"];
+  /** For a row of character boxes, how many: the most characters the answer can hold. */
+  cells?: number;
+  /** An empty box: unmistakably a blank, where text beside a label might be a table's data. */
+  empty?: boolean;
+  /** Tall enough for several lines of writing. */
+  multiline?: boolean;
 }
 
 // --- Thresholds. Chosen to under-detect: a missed blank is an annoyance, a wrong one is clutter.
@@ -157,8 +167,8 @@ function fromLeaders(texts: TextBox[]): FieldRect[] {
 }
 
 /** "Label:" followed by enough empty room on the same line to write an answer in. */
-function fromGaps(texts: TextBox[], page: { w: number }): FieldRect[] {
-  const out: FieldRect[] = [];
+function fromGaps(texts: TextBox[], page: { w: number }): (FieldRect & { labelX: number })[] {
+  const out: (FieldRect & { labelX: number })[] = [];
   const rightMargin = page.w * 0.94;
   for (const t of texts) {
     if (!/[:?]\s*$/.test(t.str)) continue;
@@ -171,7 +181,7 @@ function fromGaps(texts: TextBox[], page: { w: number }): FieldRect[] {
       if (o.x >= from && o.x < next) next = o.x;
     }
     const w = next - from - 2;
-    if (w >= MIN_GAP_W) out.push({ x: from, y: t.y - t.h * 0.15, w, h: t.h * 1.15 });
+    if (w >= MIN_GAP_W) out.push({ x: from, y: t.y - t.h * 0.15, w, h: t.h * 1.15, labelX: t.x });
   }
   return out;
 }
@@ -236,14 +246,46 @@ export function detectSlots(
   paths: PathRect[],
   page: { w: number; h: number },
   pageIndex: number,
+  /**
+   * What the page's image showed (see forms/rasterDetect). When given, it replaces the guesses
+   * made from drawn paths, which it sees better: it reads the page as drawn, rounded corners,
+   * outlined lettering and all. The text rules still run, for dot leaders and "Label:" gaps that
+   * have no lines to find.
+   */
+  raster?: RasterSlot[],
 ): DetectedSlot[] {
-  const candidates: { rect: FieldRect; kind: "text" | "checkbox"; source: DetectedSlot["source"] }[] =
-    [
-      ...fromLeaders(texts).map((rect) => ({ rect, kind: "text" as const, source: "leader" as const })),
-      ...fromBoxes(paths, texts, page).map((b) => ({ ...b, source: "box" as const })),
-      ...fromRules(paths, texts, page).map((rect) => ({ rect, kind: "text" as const, source: "rule" as const })),
-      ...fromGaps(texts, page).map((rect) => ({ rect, kind: "text" as const, source: "gap" as const })),
-    ];
+  type Candidate = {
+    rect: FieldRect;
+    kind: "text" | "checkbox";
+    source: DetectedSlot["source"];
+    cells?: number;
+    empty?: boolean;
+    multiline?: boolean;
+  };
+  const fromPaths: Candidate[] = raster
+    ? raster
+    : [
+        ...fromBoxes(paths, texts, page).map((b) => ({ ...b, source: "box" as const })),
+        ...fromRules(paths, texts, page).map((rect) => ({ rect, kind: "text" as const, source: "rule" as const })),
+      ];
+  const candidates: Candidate[] = [
+    ...fromLeaders(texts).map((rect) => ({ rect, kind: "text" as const, source: "leader" as const })),
+    ...fromPaths,
+    ...fromGaps(texts, page)
+      // A question whose answer is laid out under it (lines to write on, boxes to tick) does not
+      // also take an answer in the space after it: "Why do you want to join?" over three lines.
+      .filter(
+        (g) =>
+          !fromPaths.some(
+            (r) =>
+              r.rect.y >= g.y + g.h * 0.5 &&
+              r.rect.y <= g.y + g.h * 3.5 &&
+              r.rect.x < g.x + g.w &&
+              r.rect.x + r.rect.w > g.labelX,
+          ),
+      )
+      .map(({ labelX: _, ...rect }) => ({ rect, kind: "text" as const, source: "gap" as const })),
+  ];
 
   // Reading order, so the merge below keeps the first-proposed of any overlapping pair and the
   // result is stable regardless of which rule found what.
@@ -252,7 +294,8 @@ export function detectSlots(
   const kept: DetectedSlot[] = [];
   for (const c of candidates) {
     const { rect } = c;
-    if (rect.w < 8 || rect.h < 5) continue;
+    // Room for a word; a tick box only needs to be big enough to hit.
+    if (c.kind === "checkbox" ? rect.w < 4 || rect.h < 4 : rect.w < 8 || rect.h < 5) continue;
     if (rect.x < -2 || rect.y < -2 || rect.x + rect.w > page.w + 2 || rect.y + rect.h > page.h + 2)
       continue;
     if (kept.some((k) => overlap(k.rect, rect) > MERGE_OVERLAP)) continue;
@@ -262,9 +305,34 @@ export function detectSlots(
       kind: c.kind,
       label: labelFor(rect, texts),
       source: c.source,
+      ...(c.cells ? { cells: c.cells } : {}),
+      ...(c.empty ? { empty: true } : {}),
+      ...(c.multiline ? { multiline: true } : {}),
     });
   }
-  return kept;
+  return readingOrder(kept);
+}
+
+/**
+ * Put slots in the order a person fills them in: row by row, left to right.
+ *
+ * Sorting by top edge alone is not that. Cells on one row start a fraction of a point apart, so a
+ * row came out in a scramble and Tab jumped from the far right of a line back to its middle.
+ * Slots whose middles fall inside a row's band belong to that row; rows go top to bottom.
+ */
+export function readingOrder<T extends { rect: FieldRect }>(slots: T[]): T[] {
+  const byMiddle = [...slots].sort((a, b) => a.rect.y + a.rect.h / 2 - (b.rect.y + b.rect.h / 2));
+  const rows: { top: number; bottom: number; items: T[] }[] = [];
+  for (const s of byMiddle) {
+    const mid = s.rect.y + s.rect.h / 2;
+    const row = rows[rows.length - 1];
+    if (row && mid >= row.top && mid <= row.bottom) {
+      row.items.push(s);
+    } else {
+      rows.push({ top: s.rect.y, bottom: s.rect.y + s.rect.h, items: [s] });
+    }
+  }
+  return rows.flatMap((r) => r.items.sort((a, b) => a.rect.x - b.rect.x));
 }
 
 // --- pdf.js adapter -------------------------------------------------------------------------
@@ -364,12 +432,54 @@ export async function readDetectedSlots(
   }
 
   let paths: PathRect[] = [];
+  let raster: RasterSlot[] | undefined;
   try {
-    const ops = await page.getOperatorList();
-    paths = pathBoxesFrom(ops.fnArray as unknown as number[], ops.argsArray, viewport.transform);
+    raster = await rasterSlots(page, rotation, viewport.width, viewport.height);
   } catch {
-    // A page whose content stream will not decode still gets text-based detection.
+    // No canvas to draw into: fall back to reading the drawn paths.
+  }
+  if (!raster) {
+    try {
+      const ops = await page.getOperatorList();
+      paths = pathBoxesFrom(ops.fnArray as unknown as number[], ops.argsArray, viewport.transform);
+    } catch {
+      // A page whose content stream will not decode still gets text-based detection.
+    }
   }
 
-  return detectSlots(texts, paths, { w: viewport.width, h: viewport.height }, pageIndex);
+  return detectSlots(texts, paths, { w: viewport.width, h: viewport.height }, pageIndex, raster);
+}
+
+/** Pixels per point to draw a page at for detection: fine enough for hairlines, capped in size. */
+const DETECT_SCALE = 2;
+const MAX_DETECT_PIXELS = 5_000_000;
+
+/** Draw the page to an offscreen greyscale image and read the form's shapes off it. */
+async function rasterSlots(
+  page: Awaited<ReturnType<PdfDocument["getPage"]>>,
+  rotation: number,
+  width: number,
+  height: number,
+): Promise<RasterSlot[] | undefined> {
+  const scale = Math.min(DETECT_SCALE, Math.sqrt(MAX_DETECT_PIXELS / Math.max(1, width * height)));
+  const viewport = rotatedViewport(page, scale, rotation);
+  const w = Math.ceil(viewport.width);
+  const h = Math.ceil(viewport.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return undefined;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, w, h);
+  // Drawn without the form widgets: an empty field's box is still in the page's own drawing.
+  await page.render({ canvasContext: ctx, viewport, annotationMode: pdfjs.AnnotationMode.DISABLE }).promise;
+  const rgba = ctx.getImageData(0, 0, w, h).data;
+  const gray = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < gray.length; i += 4, j++) {
+    // Luma, so a coloured line reads as dark as it looks.
+    gray[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+  }
+  canvas.width = canvas.height = 0; // let the browser drop the bitmap now
+  return detectFromRaster({ width: w, height: h, data: gray }, scale);
 }

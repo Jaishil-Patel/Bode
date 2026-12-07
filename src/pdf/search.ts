@@ -1,4 +1,5 @@
 import type { PdfDocument } from "./pdfWorker";
+import { findEngine } from "../search/find";
 
 export interface SearchMatch {
   /** 0-based page index this match is on. */
@@ -7,38 +8,55 @@ export interface SearchMatch {
   occurrenceOnPage: number;
 }
 
+/** A slice of one text item that a match covers, and which match on the page it belongs to. */
+export interface ItemHit {
+  start: number;
+  end: number;
+  occ: number;
+}
+
 /**
- * Scan every page's text for `query` (case-insensitive) and return ordered matches.
+ * Find `query` on one page, given its text items in order. A match may run across several items
+ * (one word in bold, a line the PDF split into pieces), so the result is the slices it covers,
+ * grouped by item index. Items that end a line are kept apart from the next by a space.
  *
- * Matches are counted per text item, identically to how PdfPage highlights them, so
- * counts and highlights stay consistent. Matches that span across separate text items
- * are not detected — an acceptable tradeoff for v1 simplicity.
+ * Both the search below and PdfPage's highlighting go through here, so the count in the find bar
+ * and the highlights on the page always agree.
  */
+export function pageHits(
+  items: ReadonlyArray<{ str?: string; hasEOL?: boolean }>,
+  query: string,
+): { count: number; byItem: Map<number, ItemHit[]> } {
+  const texts = items.map((it) => it.str ?? "");
+  const breaks = items.map((it) => !!it.hasEOL);
+  const matches = findEngine.matchSegments(texts, breaks, query);
+  const byItem = new Map<number, ItemHit[]>();
+  matches.forEach((pieces, occ) => {
+    for (const p of pieces) {
+      const list = byItem.get(p.seg);
+      const hit = { start: p.start, end: p.end, occ };
+      if (list) list.push(hit);
+      else byItem.set(p.seg, [hit]);
+    }
+  });
+  return { count: matches.length, byItem };
+}
+
+/** Scan every page's text for `query` (case-insensitive) and return the matches in order. */
 export async function searchDocument(
   doc: PdfDocument,
   query: string,
   signal?: { cancelled: boolean }
 ): Promise<SearchMatch[]> {
-  const needle = query.toLowerCase();
-  if (!needle) return [];
+  if (!findEngine.normalizeQuery(query)) return [];
 
   const matches: SearchMatch[] = [];
   for (let p = 0; p < doc.numPages; p++) {
     if (signal?.cancelled) return matches;
     const page = await doc.getPage(p + 1);
     const content = await page.getTextContent();
-    let occ = 0;
-    for (const item of content.items) {
-      const str = "str" in item ? item.str.toLowerCase() : "";
-      let from = 0;
-      let idx = str.indexOf(needle, from);
-      while (idx !== -1) {
-        matches.push({ pageIndex: p, occurrenceOnPage: occ });
-        occ++;
-        from = idx + needle.length;
-        idx = str.indexOf(needle, from);
-      }
-    }
+    const { count } = pageHits(content.items as { str?: string; hasEOL?: boolean }[], query);
+    for (let occ = 0; occ < count; occ++) matches.push({ pageIndex: p, occurrenceOnPage: occ });
     page.cleanup();
   }
   return matches;

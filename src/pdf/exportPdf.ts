@@ -11,6 +11,8 @@ import {
   type PDFPage,
   type PDFFont,
 } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import { exactFontFor, loadExactFont, type TextFont } from "../annotations/fonts";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { readPdfBytes, writePdfBytes } from "../platform/files";
@@ -104,6 +106,16 @@ function dataUrlToBytes(dataUrl: string): Uint8Array {
   return bytes;
 }
 
+/** The standard font for a font picked in the text box options. */
+export function standardFontOf({ family, bold, italic }: TextFont): StandardFonts {
+  const S = StandardFonts;
+  if (family === "mono")
+    return bold ? (italic ? S.CourierBoldOblique : S.CourierBold) : italic ? S.CourierOblique : S.Courier;
+  if (family === "serif")
+    return bold ? (italic ? S.TimesRomanBoldItalic : S.TimesRomanBold) : italic ? S.TimesRomanItalic : S.TimesRoman;
+  return bold ? (italic ? S.HelveticaBoldOblique : S.HelveticaBold) : italic ? S.HelveticaOblique : S.Helvetica;
+}
+
 /** Pick the standard font whose look matches the original text's family, so edits blend in. */
 function standardFontFor(fontFamily?: string): StandardFonts {
   const f = (fontFamily ?? "").toLowerCase();
@@ -120,7 +132,7 @@ async function drawAnnotation(
   page: PDFPage,
   map: ReturnType<typeof makeMapper>,
   doc: PDFDocument,
-  getFont: (fontFamily?: string) => Promise<PDFFont>,
+  getFont: (fontFamily?: string | TextFont, text?: string) => Promise<PDFFont>,
 ) {
   switch (a.type) {
     case "highlight": {
@@ -271,8 +283,9 @@ async function drawAnnotation(
       break;
     }
     case "text": {
-      if (!a.text.trim()) break;
-      const font = await getFont(a.fontFamily);
+      // A box with a background but no text yet is still a filled box; one with neither is nothing.
+      if (!a.text.trim() && !a.background) break;
+      const font = await getFont(a.font ?? a.fontFamily, a.text);
       // Keep the glyph height at the stored size (already matched to the original). For edited
       // text, horizontally scale (PDF's Tz operator) so the original text fills its original
       // width in THIS font — matching width without inflating the size. Width is linear in scale.
@@ -285,6 +298,13 @@ async function drawAnnotation(
       const lineHeight = size * 1.25;
       // Wrapping budget is in the font's own (unsqueezed) units, so wrap at the visible width.
       const lines = wrapLines(a.text, font, size, a.w / squeeze);
+      if (a.background) {
+        // Behind the text, as tall as the box or its lines, whichever is more: as the screen has it.
+        const height = Math.max(a.h ?? 0, lines.length * lineHeight);
+        const r = map.rect(a.x, a.y, a.w, height);
+        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color: col(a.background) });
+      }
+      if (!a.text.trim()) break;
       // Tz is a text-state parameter; set it once, then reset after this annotation's lines.
       if (squeeze !== 1) page.pushOperators(setCharacterSqueeze(squeeze * 100));
       lines.forEach((line, i) => {
@@ -497,8 +517,36 @@ export async function exportAnnotatedPdf(
 
   // Embed each standard font at most once and reuse it across annotations.
   const fontCache = new Map<StandardFonts, PDFFont>();
-  const getFont = async (fontFamily?: string) => {
-    const name = standardFontFor(fontFamily);
+  /*
+   * A document font, embedded: only the letters used, so the file grows by kilobytes rather than
+   * a whole font. Fonts in CFF form are embedded whole: pdf-lib's cutting-down mangles them.
+   * When the font cannot draw a box's text, the box falls back to its built-in family below.
+   */
+  const exactCache = new Map<string, PDFFont>();
+  const exactFont = async (font: TextFont, text: string): Promise<PDFFont | null> => {
+    if (!font.name) return null;
+    await loadExactFont(font, async () => source);
+    const exact = exactFontFor(font, text);
+    if (!exact) return null;
+    let f = exactCache.get(font.name);
+    if (!f) {
+      try {
+        doc.registerFontkit(fontkit);
+        f = await doc.embedFont(exact.bytes, { subset: !exact.cff });
+      } catch {
+        return null;
+      }
+      exactCache.set(font.name, f);
+    }
+    return f;
+  };
+
+  const getFont = async (fontFamily?: string | TextFont, text = "") => {
+    if (typeof fontFamily === "object") {
+      const exact = await exactFont(fontFamily, text);
+      if (exact) return exact;
+    }
+    const name = typeof fontFamily === "object" ? standardFontOf(fontFamily) : standardFontFor(fontFamily);
     let f = fontCache.get(name);
     if (!f) {
       f = await doc.embedFont(name);

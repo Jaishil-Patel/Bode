@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectSlots, slotKey, type PathRect, type TextBox } from "./detectFields";
+import { detectSlots, readingOrder, slotKey, type PathRect, type TextBox } from "./detectFields";
 
 /*
  * The flat-form heuristics.
@@ -135,5 +135,20 @@ describe("detectSlots", () => {
       0,
     );
     expect(slots.map((s) => s.rect.y)).toEqual([...slots.map((s) => s.rect.y)].sort((a, b) => a - b));
+  });
+});
+
+describe("readingOrder", () => {
+  const r = (x: number, y: number, w = 40, h = 12) => ({ rect: { x, y, w, h } });
+
+  it("reads a row left to right even when its cells start at slightly different heights", () => {
+    const order = readingOrder([r(400, 100.4), r(50, 100.9), r(200, 99.8), r(50, 130)]);
+    expect(order.map((s) => s.rect.x)).toEqual([50, 200, 400, 50]);
+    expect(order[3].rect.y).toBe(130);
+  });
+
+  it("keeps a small tick box in the row of the taller cell beside it", () => {
+    const order = readingOrder([r(300, 102, 10, 10), r(40, 100, 200, 16), r(40, 125, 200, 16)]);
+    expect(order.map((s) => s.rect.x)).toEqual([40, 300, 40]);
   });
 });
