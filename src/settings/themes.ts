@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type ThemeName = "light" | "dark" | "sepia" | "oled" | "glass" | "custom";
+export type ThemeName = "light" | "dark" | "sepia" | "blush" | "midnight-rose" | "espresso" | "oled" | "glass" | "custom";
 
 export interface CustomTheme {
   bg: string;
@@ -15,12 +15,16 @@ export interface CustomTheme {
 
 // No swatch colour here: the settings panel previews a theme by rendering a miniature with that
 // theme's own `data-theme` attribute, so themes.css stays the single source of truth for colour.
+// Ordered lightest to darkest by background (Custom last, since it can be either).
 export const BUILT_IN_THEMES: { name: ThemeName; label: string }[] = [
   { name: "light", label: "Light" },
-  { name: "dark", label: "Dark" },
-  { name: "sepia", label: "Sepia" },
-  { name: "oled", label: "OLED" },
   { name: "glass", label: "Glass" },
+  { name: "blush", label: "Blush" },
+  { name: "sepia", label: "Sepia" },
+  { name: "dark", label: "Dark" },
+  { name: "midnight-rose", label: "Midnight Rose" },
+  { name: "espresso", label: "Espresso" },
+  { name: "oled", label: "OLED" },
   { name: "custom", label: "Custom" },
 ];
 
@@ -43,7 +47,7 @@ export const DEFAULT_CUSTOM_THEME: CustomTheme = {
  */
 export function isDarkTheme(theme: ThemeName, custom: CustomTheme): boolean {
   if (theme === "custom") return luminanceOf(custom.bg) < 0.5;
-  return theme === "dark" || theme === "oled";
+  return theme === "dark" || theme === "oled" || theme === "midnight-rose" || theme === "espresso";
 }
 
 /** Perceived lightness of a `#rgb`/`#rrggbb` colour, 0..1. Falls back to dark on anything else. */

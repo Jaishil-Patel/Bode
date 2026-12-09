@@ -41,8 +41,7 @@ const SHAPE_PICKER: { kind: ShapeKind; label: string; Icon: (p: { className?: st
   { kind: "arrow", label: "Arrow", Icon: IconArrow },
 ];
 
-// Subtle accent tint used for the active tool, theme-aware via color-mix.
-const ACTIVE_BG = "color-mix(in srgb, var(--accent-ink) 22%, transparent)";
+// A control switched on uses `.bar-on` (index.css), whose colours each theme sets in themes.css.
 
 /*
  * The highlighter palette.
@@ -90,9 +89,8 @@ function ToolBtn({
       title={title}
       data-tool={toolId}
       onClick={onClick}
-      style={active ? { background: ACTIVE_BG } : undefined}
       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
-        active ? "text-accent" : "text-text hover:bg-white/10"
+        active ? "bar-on" : "text-text hover:bg-white/10"
       }`}
     >
       {children}
@@ -171,9 +169,8 @@ function MoreTools({
         ref={btn}
         title={`More tools (${tools.length})`}
         onClick={() => setOpen((o) => !o)}
-        style={open ? { background: ACTIVE_BG } : undefined}
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
-          open ? "text-accent" : "text-muted hover:bg-white/10"
+          open ? "bar-on" : "text-muted hover:bg-white/10"
         }`}
       >
         <IconMore />
@@ -785,7 +782,7 @@ function ToolsBar({ open }: { open: boolean }) {
   const baseFont: TextFont = shownFont ?? docFont ?? { family: "sans" };
   const toggleCls = (on: boolean) =>
     `flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm transition-colors ${
-      on ? "text-accent" : "text-muted hover:bg-white/10"
+      on ? "bar-on" : "text-muted hover:bg-white/10"
     }`;
   const fontControls = (
     <>
@@ -803,7 +800,6 @@ function ToolsBar({ open }: { open: boolean }) {
         title="Bold"
         aria-pressed={!!baseFont.bold}
         onClick={() => setTextFont(restyle(baseFont, { bold: !baseFont.bold }, knownFonts))}
-        style={baseFont.bold ? { background: ACTIVE_BG } : undefined}
         className={`${toggleCls(!!baseFont.bold)} font-bold`}
       >
         B
@@ -812,7 +808,6 @@ function ToolsBar({ open }: { open: boolean }) {
         title="Italic"
         aria-pressed={!!baseFont.italic}
         onClick={() => setTextFont(restyle(baseFont, { italic: !baseFont.italic }, knownFonts))}
-        style={baseFont.italic ? { background: ACTIVE_BG } : undefined}
         className={`${toggleCls(!!baseFont.italic)} font-serif italic`}
       >
         I
@@ -821,7 +816,6 @@ function ToolsBar({ open }: { open: boolean }) {
         title={shownBg ? "Background: on" : "Background: off"}
         aria-pressed={!!shownBg}
         onClick={() => setTextBackground(shownBg ? null : lastBg)}
-        style={shownBg ? { background: ACTIVE_BG } : undefined}
         className={toggleCls(!!shownBg)}
       >
         <IconFill />
@@ -855,9 +849,8 @@ function ToolsBar({ open }: { open: boolean }) {
             key={o.kind}
             title={o.label}
             onClick={() => setShapeKind(o.kind)}
-            style={on ? { background: ACTIVE_BG } : undefined}
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
-              on ? "text-accent" : "text-muted hover:bg-white/10"
+              on ? "bar-on" : "text-muted hover:bg-white/10"
             }`}
           >
             <o.Icon className="h-4 w-4" />
@@ -873,9 +866,8 @@ function ToolsBar({ open }: { open: boolean }) {
       <button
         title={fillShapes ? "Filled shapes: on" : "Filled shapes: off"}
         onClick={() => setFillShapes(!fillShapes)}
-        style={fillShapes ? { background: ACTIVE_BG } : undefined}
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
-          fillShapes ? "text-accent" : "text-muted hover:bg-white/10"
+          fillShapes ? "bar-on" : "text-muted hover:bg-white/10"
         }`}
       >
         <IconFill />
@@ -1041,11 +1033,17 @@ function ToolsBar({ open }: { open: boolean }) {
                   }
                   onClick={(e) => onPreset(i, e.currentTarget)}
                   className={`h-7 w-7 shrink-0 rounded-full border-2 shadow-inner ${
-                    tool === "highlight" && activePreset === i
-                      ? "border-accent"
-                      : "border-white/30"
+                    tool === "highlight" && activePreset === i ? "" : "border-white/30"
                   }`}
-                  style={{ background: c }}
+                  style={
+                    tool === "highlight" && activePreset === i
+                      ? {
+                          background: c,
+                          borderColor: "var(--bar-on-ring)",
+                          boxShadow: "0 0 0 2px var(--bar-on-halo)",
+                        }
+                      : { background: c }
+                  }
                 />
               ))}
           </Fragment>

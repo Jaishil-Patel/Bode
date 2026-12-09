@@ -970,3 +970,12 @@ input[type="color"]::-webkit-color-swatch {
     inset 0 0 0 1.5px var(--selected-ring),
     0 0 12px 1px var(--selected-glow);
 }
+
+/*
+ * A control switched on in the floating tools bar. The colours are theme tokens (themes.css,
+ * --bar-on-*), because what reads over a see-through bar depends on how pale the theme's accent is.
+ */
+.bar-on {
+  color: var(--bar-on-fg);
+  background: var(--bar-on-bg);
+}

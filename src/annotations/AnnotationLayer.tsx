@@ -1010,7 +1010,7 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
         width={w * scale + 6}
         height={h * scale + 6}
         fill="none"
-        stroke="var(--accent-ink)"
+        stroke="var(--page-ink)"
         strokeWidth={1}
         strokeDasharray="4 3"
         style={{ pointerEvents: "none" }}
@@ -1073,7 +1073,7 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
             width={(draft as TextAnno & { w: number }).w * scale}
             height={(draft as TextAnno & { h: number }).h * scale}
             fill="none"
-            stroke="var(--accent-ink)"
+            stroke="var(--page-ink)"
             strokeWidth={1}
             strokeDasharray="4 3"
           />
@@ -1150,7 +1150,7 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
                 pointerEvents: annoPE,
                 touchAction: "none", // hold-and-drag on touch; don't let the WebView pan instead
                 cursor: selectMode ? "move" : "default",
-                outline: selected ? "1px dashed var(--accent-ink)" : "none",
+                outline: selected ? "1px dashed var(--page-ink)" : "none",
               }}
             >
               <img
@@ -1171,7 +1171,7 @@ export default function AnnotationLayer({ filePath, pageIndex, scale, width, hei
                     height: 10,
                     width: 10,
                     cursor: "nwse-resize",
-                    background: "var(--accent-ink)",
+                    background: "var(--page-ink)",
                     borderRadius: 2,
                   }}
                 />
@@ -1260,7 +1260,7 @@ function TextBox({
         width: a.w * scale,
         pointerEvents: pe,
         touchAction: "none", // hold-and-drag on touch; don't let the WebView pan instead
-        outline: selected ? "1px dashed var(--accent-ink)" : "none",
+        outline: selected ? "1px dashed var(--page-ink)" : "none",
         cursor: interactive && !editing ? "move" : "default",
         background: a.background,
       }}
@@ -1316,7 +1316,7 @@ function TextBox({
               justifyContent: "center",
               cursor: "pointer",
               color: "#fff",
-              background: "var(--accent-ink)",
+              background: "var(--page-ink)",
               borderRadius: "50%",
               userSelect: "none",
             }}
@@ -1347,7 +1347,7 @@ function TextBox({
               height: 10,
               width: 10,
               cursor: "nwse-resize",
-              background: "var(--accent-ink)",
+              background: "var(--page-ink)",
               borderRadius: 2,
             }}
           />

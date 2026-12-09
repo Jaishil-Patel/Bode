@@ -13,8 +13,15 @@
    * The fill used by chrome that floats over the page — the annotation tools bar, and any panel
    * that wants to sit at the same depth as it. A fraction of --surface rather than a colour of its
    * own, so it follows every theme without being restated in any of them.
+   *
+   * Mostly opaque. The bar's glyphs are the theme's --text and --muted, and those were chosen for
+   * the theme's own surface — not for whatever page is behind the bar. At 42% a dark theme's bar
+   * over a white page came out mid-grey, and its light glyphs all but vanished into it (the same
+   * happens to a light theme over inverted pages). At 90% the bar is its theme's surface whatever
+   * the page is doing, with the blur still showing a hint of it through. Glass keeps its own
+   * figure below: its surface is nearly clear by design, and the frost does its legibility work.
    */
-  --glass-fill: color-mix(in srgb, var(--surface) 42%, transparent);
+  --glass-fill: color-mix(in srgb, var(--surface) 90%, transparent);
   /*
    * The accent, in the one role that cannot take a pale colour: small marks read against chrome —
    * an active tool glyph, a selected page number, a selection handle on the page. Defaults to the
@@ -29,6 +36,25 @@
    */
   --selected-ring: color-mix(in srgb, var(--accent) 45%, transparent);
   --selected-glow: color-mix(in srgb, var(--accent) 24%, transparent);
+  /*
+   * A control switched on in the floating tools bar (see `.bar-on`): a tint and a glyph in the ink.
+   *
+   * The bar is see-through, so what it is read against is whatever page is behind it, and that is
+   * white unless the pages are inverted. A theme whose accent is pale (Espresso, Midnight Rose,
+   * OLED) cannot tint a glyph on that: it vanishes. Those themes make it a solid accent pill with an
+   * --accent-fg glyph instead, a pair that is legible by construction over any backdrop.
+   * --bar-on-halo rings a selected colour swatch, for the same reason: a pale ring alone vanishes.
+   */
+  --bar-on-bg: color-mix(in srgb, var(--accent-ink) 22%, transparent);
+  --bar-on-fg: var(--accent-ink);
+  --bar-on-ring: var(--accent-ink);
+  --bar-on-halo: transparent;
+  /*
+   * Marks drawn on the page itself: selection outlines and handles, the text caret's ends, form
+   * field tints. The same ink by default; a pale-accent theme names a deep one, because the page
+   * is white — and hands back to the ink when the pages are inverted (end of this file).
+   */
+  --page-ink: var(--accent-ink);
   --page-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
   --radius: 8px;
 }
@@ -66,6 +92,54 @@
   --accent-fg: #fdf6ea;
 }
 
+/* Blush — dusty rose chrome with a raspberry accent. White sits on the accent at 5.6:1. */
+[data-theme="blush"] {
+  --bg: #f2e7e9;
+  --surface: #fbf5f6;
+  --surface-2: #e9d8dc;
+  --border: #dbc4c9;
+  --text: #2b1d21;
+  --muted: #6b555d;
+  --accent: #b23a5c;
+  --accent-fg: #ffffff;
+}
+
+/* Midnight Rose — Blush's dark twin: plum-black chrome with a soft pink accent. */
+[data-theme="midnight-rose"] {
+  --bg: #1d1519;
+  --surface: #271c21;
+  --surface-2: #32242b;
+  --border: #46323b;
+  --text: #f6e6ec;
+  --muted: #bfa0ad;
+  --accent: #f48fb1;
+  --accent-fg: #2a0f1a;
+  /* A pale accent: solid pill in the bar, deep ink on a white page (see :root). */
+  --bar-on-bg: var(--accent);
+  --bar-on-fg: var(--accent-fg);
+  --bar-on-ring: var(--accent);
+  --bar-on-halo: var(--accent-fg);
+  --page-ink: #b8326a;
+}
+
+/* Espresso — coffee-black chrome with a creamy latte accent. */
+[data-theme="espresso"] {
+  --bg: #141110;
+  --surface: #1c1816;
+  --surface-2: #25201d;
+  --border: #3a322b;
+  --text: #f2ebe3;
+  --muted: #a89c8f;
+  --accent: #e6d2b5;
+  --accent-fg: #1a1306;
+  /* A pale accent: solid pill in the bar, deep ink on a white page (see :root). */
+  --bar-on-bg: var(--accent);
+  --bar-on-fg: var(--accent-fg);
+  --bar-on-ring: var(--accent);
+  --bar-on-halo: var(--accent-fg);
+  --page-ink: #7d5a2c;
+}
+
 [data-theme="oled"] {
   --bg: #000000;
   --surface: #0c0c0d;
@@ -73,9 +147,15 @@
   --border: #232325;
   --text: #ededed;
   --muted: #8b8b8e;
-  --accent: #22d3ee;
-  --accent-fg: #001014;
+  /* Mono: a white accent, so true black carries no colour at all. */
+  --accent: #f5f5f5;
+  --accent-fg: #000000;
   --page-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --bar-on-bg: var(--accent);
+  --bar-on-fg: var(--accent-fg);
+  --bar-on-ring: var(--accent);
+  --bar-on-halo: var(--accent-fg);
+  --page-ink: #1a1a1a;
 }
 
 /*
@@ -94,6 +174,8 @@
  * on top of an rgba token, so nothing in the app had to learn about any of this.
  */
 [data-theme="glass"] {
+  /* Unchanged from before :root's fill went up — see there. */
+  --glass-fill: color-mix(in srgb, var(--surface) 42%, transparent);
   --bg: #e9edf6;
   --surface: rgba(255, 255, 255, 0.0735);
   --surface-2: rgba(17, 24, 39, 0.07);
@@ -512,4 +594,15 @@
 [data-theme="glass"][data-pages="inverted"] .bg-black\/10,
 [data-pages="inverted"] [data-theme="glass"] .bg-black\/10 {
   background-color: rgba(0, 0, 0, 0.22);
+}
+
+/*
+ * Inverted pages hand page marks back to the ink.
+ *
+ * A pale-accent theme's --page-ink is deep because the page under it is white; invert the pages and
+ * that deep ink sits on near-black, where the theme's own pale accent is the one that reads. Last in
+ * the file so it outranks each theme's block at the same specificity.
+ */
+[data-pages="inverted"] {
+  --page-ink: var(--accent-ink);
 }
